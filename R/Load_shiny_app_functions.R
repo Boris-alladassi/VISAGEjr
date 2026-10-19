@@ -35,47 +35,45 @@ boris_theme <- function(){
 multi.gener.sim <- function(pop = pop, intensity = 20, direction = "Higher values", 
                             trait, crop = "Maize", SP.crop){
   ####### Embed a simulation --------------- ##
-  set.seed(900)
-  pop.size = pop@nInd
-  col.names <- colnames(pop@gv)
-  trait.num = which(col.names == trait)
-  direct = ifelse(direction == "Higher values", TRUE, FALSE)
-  # h2.list <- list(Maize = c(0.9, 0.7, 0.8), 
-  #                 Avocado = c(0.8, 0.8, 0.9), 
-  #                 Strawberry = c(0.8, 0.8, 0.7))
+  # set.seed(900)
+  trait.num = which(colnames(pop@gv) == trait)
+  direct = direction == "Higher values"
+  
   h2.list <- switch(crop,
                     "Maize" = c(0.9, 0.7, 0.8),
                     "Avocado" = c(0.8, 0.8, 0.9),
                     "Strawberry" = c(0.8, 0.8, 0.9),
                     NULL)
-  # SP.crop <- switch(crop,
-  #                   "Maize" = SP(),
-  #                   "Avocado" = SP.avocado(),
-  #                   "Strawberry" = SP.strawberry(),
-  #                   SP)
-  # pop.dt <- data.frame(col.names[1] = NA, col.names[2] = NA, col.names[3] = NA)
-  pop.list <- list()
+  
+  ## Create three container lists
+  pop.list <- vector("list", 20)
+  pop.gv.dt.list <- vector("list", 21)
+  pop.pv.dt.list <- vector("list", 21)
+  
+  ## Simulate and store values for Generation 0
   pop <- AlphaSimR::randCross(pop, nCrosses = 100, nProgeny = 10, simParam = SP.crop)
   pop <- AlphaSimR::setPheno(pop, h2 = h2.list, simParam = SP.crop)
-  pop.gv.dt <- data.frame(Generation = rep(0, nrow(pop@gv)), as.data.frame(pop@gv))
-  pop.pv.dt <- data.frame(Generation = rep(0, nrow(pop@pheno)), as.data.frame(pop@pheno))
+  pop.gv.dt.list[[1]] <- as.data.frame(pop@gv)
+  pop.pv.dt.list[[1]] <- as.data.frame(pop@pheno) |> 
+    dplyr::mutate(Selec_trait = trait)
+  
+  ### Iterate to create and store values for generations 1-20
   for(generation in 1:20){
-    pop = AlphaSimR::selectCross(pop=pop, use="pheno", nInd = intensity*pop.size/100,
+    pop = AlphaSimR::selectCross(pop=pop, use="pheno", nInd = round(intensity * pop@nInd/100),
                       nCrosses=100, nProgeny = 10, trait = trait.num, selectTop = direct, 
                       simParam = SP.crop)
     pop = AlphaSimR::setPheno(pop, h2 = h2.list, simParam = SP.crop)
     
-    pop.gv.dt.temp <- data.frame(Generation = rep(generation, nrow(pop@gv)),
-                              as.data.frame(pop@gv))
-    pop.pv.dt.temp <- data.frame(Generation = rep(generation, nrow(pop@pheno)),
-                              as.data.frame(pop@pheno))
-    pop.gv.dt <- rbind(pop.gv.dt, pop.gv.dt.temp)
-    pop.pv.dt <- rbind(pop.pv.dt, pop.pv.dt.temp)
+    pop.gv.dt.list[[generation + 1]] <- as.data.frame(pop@gv)
+    pop.pv.dt.list[[generation + 1]] <- as.data.frame(pop@pheno) |> 
+      dplyr::mutate(Selec_trait = trait)
+    
+    #Store only pops 1–20 in the pop.list object
     pop.list[[generation]] <- pop
   }
-  combined.dt <- rbind(dplyr::mutate(pop.gv.dt, Type = "Genetic"), 
-                       dplyr::mutate(pop.pv.dt, Type = "Phenotypic"))
-  out.list <- list(popList = pop.list, gv = pop.gv.dt, pheno = pop.pv.dt, comb = combined.dt)
+  # combined.dt <- rbind(dplyr::mutate(pop.gv.dt, Type = "Genetic"), 
+  #                      dplyr::mutate(pop.pv.dt, Type = "Phenotypic"))
+  out.list <- list(popList = pop.list, gv.list = pop.gv.dt.list, pheno.list = pop.pv.dt.list)
   return(out.list)
 } # End of function multi.gener.sim
 #####################################################################################################################
@@ -85,34 +83,43 @@ multi.gener.sim <- function(pop = pop, intensity = 20, direction = "Higher value
 #' Summarize simulation results
 #' 
 #' @description
-#' Summarize the simulation results by the computing the quantile chosen by the user.#' 
+#' Summarize the simulation results by computing the quantile chosen by the user for each generation.#' 
 #'
-#' @param data The data frame of the simulation results
+#' @param data.list The list of data frames of the simulation results
 #' @param quartile Define the quartile from c(25,50,75,100)
 #' @param pivot A boolean to determine whether to pivot longer or not
 #'
 #' @returns A data frame with summarized values
 #' @noRd
-summary.simulation <- function(data, quartile = 50, pivot = F){
-  summary.dt <- dplyr::group_by(data, Generation) |> 
-    dplyr::summarise_at(names(data[,-1]), ~ stats::quantile(., probs = quartile/100)) |> 
-    dplyr::mutate_at(names(data[,-1]), ~ ifelse(. > 0, ., 2)) |> 
+summarize_simulation <- function(data.list, quartile = 50, pivot = FALSE){
+  ### Merge the data list into one data frame
+  data <- data.table::rbindlist(
+    lapply(seq_along(data.list), function(i) {
+      dplyr::mutate(data.list[[i]], Generation = i - 1) |> 
+        dplyr::select(Generation, Selec_trait, dplyr::everything())
+    })
+  ) |> as.data.frame()
+  
+  ## Summarize the data based on user-defined quartile
+  summary.dt.tp <- dplyr::group_by(data, Generation, Selec_trait) |> 
+    dplyr::summarise(dplyr::across(dplyr::everything(), ~ stats::quantile(.x, probs = quartile/100)), .groups = "drop") |> 
+    dplyr::mutate(dplyr::across(c(-Generation, -Selec_trait), ~ pmax(.x, 1))) |> 
     as.data.frame()
-  # pivot_longer(., 2:ncol(data), names_to = "variate", values_to = "values") %>%
-  # mutate(., values = ifelse(values > 0, values, 2))
-  if(pivot == T){
-    summary.dt <- summary.dt |> 
-    tidyr::pivot_longer(2:ncol(data), names_to = "variate", values_to = "values") |> 
+  summary.dt <- summary.dt.tp |> dplyr::select(-Selec_trait) |> 
     as.data.frame()
-    # mutate(., values = ifelse(values > 0, values, 2))
-  }
-  return(summary.dt)
-} # End of function summary.simulation
+  #Pivot the summary.dt for genetic gain plot
+  summary.dt.pivot <- summary.dt.tp |> 
+    tidyr::pivot_longer(c(-Generation, -Selec_trait), names_to = "variate", values_to = "values") |> 
+    as.data.frame()
+  
+  out.list <- list(raw.data = data, summary.dt = summary.dt, summary.dt.pivot = summary.dt.pivot)
+  return(out.list)
+} # End of function summarize_simulation
 #####################################################################################################################
 
 
 #####################################################################################################################
-### The first argument is the output from the summary.simulation function
+### The first argument is the output from the summarize_simulation function
 
 #' Draw a genetic gain plot
 #'
@@ -121,7 +128,7 @@ summary.simulation <- function(data, quartile = 50, pivot = F){
 #' quantile over 20 generations. This function is used in the Fun panel only.
 #' 
 #' @param dt a data frame of simulated phenotypes across 20 generations. 
-#' It is an output from the summary.simulation function.
+#' It is an output from the summarize_simulation function.
 #' @param trait the desired trait to be plotted.
 #' @param col the color of the line and dots plotted
 #' @param annotate.bottom A string to be written at the bottom left
@@ -146,7 +153,8 @@ draw.genetic.gain.plot <- function(dt, trait, col = "black", annotate.bottom,
   y.max <- 1.5*max(tmp_dt$values)
   y.min <- 0.5*min(tmp_dt$values)
   p <- ggplot2::ggplot(data = tmp_dt, ggplot2::aes(x = Generation, y = values)) +
-    ggplot2::geom_line(linewidth = 1) + ggplot2::geom_point(size = 4, color = col) +
+    ggplot2::geom_line(linewidth = 1) + 
+    ggplot2::geom_point(size = 4, color = col, ggplot2::aes(shape = Selec_trait)) +
     boris_theme() + ggplot2::labs(y = trait2, x = "Generation") +
     ggplot2::annotate(geom = "text", x = 2, y = 1, label = annotate.bottom, 
                       size =label.size, color = col, fontface = "bold") +
