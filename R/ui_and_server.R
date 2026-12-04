@@ -202,7 +202,14 @@ run_visagejr <- function(){
                           )# End of Right column div
                         )# End of Right column of Fun
                         
-                      ))# End of FUN tabpanel
+                      )),# End of FUN tabpanel
+      #### eLesson panel ###################
+      shiny::tabPanel("eLesson",
+                      shiny::tags$iframe(src = "www/lesson_plan.html",
+                                         width = "100%",
+                                         height = "900px",
+                                         style = "border:none;"
+                      )) # End of eLesson panel
     )#End of TabSetPanel
     
   )#End of the overall fluidPage.
